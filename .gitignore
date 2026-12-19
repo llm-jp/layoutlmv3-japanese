@@ -1,0 +1,12 @@
+# data, runs, environments and caches live outside git
+/data/
+/runs/
+/exports/
+/cache/
+/envs/
+/third_party/
+*.pth
+*.pt
+*.safetensors
+__pycache__/
+*.pyc

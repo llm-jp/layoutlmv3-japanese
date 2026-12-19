@@ -1,0 +1,51 @@
+# LayoutLMv3 pretraining. Override on the CLI: --set optim.lr=2e-4 --set batch.micro=48
+run:
+  name: lv3-ja-pretrain-500k
+  run_dir: null              # default: $RUN_DIR, else runs/lv3_pretrain
+  seed: 199
+data:
+  shard_dir: data/corpus/shards
+  codes_dir: data/corpus/codes/vqkd_dit_l16     # MIM targets of the layer-16 VQ-KD tokenizer (scripts/vqkd/encode_corpus.py)
+  vocab_dir: data/vocab/xlmr_pruned           # orig_ids.npy, meta.json
+  tokenizer_dir: data/vocab/xlmr_pruned/tokenizer
+  xlmr: FacebookAI/xlm-roberta-base
+  workers: 12                 # per GPU
+  prefetch: 4
+  shuffle_buffer: 10000       # per worker
+  mim_ratio: 0.40
+  min_chars: 30               # skip pages with <= 30 characters (idx.tsv n_chars)
+model:
+  backend: sdpa               # sdpa | flex | eager
+  compile: true
+  grad_ckpt: false
+  mlm_chunk: 4096
+  hidden_dropout: 0.1
+  attention_dropout: 0.1
+optim:
+  lr: 1.0e-4
+  warmup_steps: 24000         # 4.8 % of 500k
+  total_steps: 500000
+  weight_decay: 0.01
+  beta1: 0.9
+  beta2: 0.98
+  eps: 1.0e-6
+  clip: null                  # no gradient clipping (the grad norm is still logged)
+batch:
+  global_size: 2048
+  micro: 32                   # accum = global / (world * micro)
+train:
+  static_graph: false         # true crashes: the first forward runs under no_sync
+  bucket_cap_mb: 100
+  log_every: 20
+  stop_check_every: 10
+  min_entropy_bits: 8.0       # abort if the MIM targets look wrong (image-code / tokenizer mismatch)
+  entropy_check_after: 100
+eval:
+  every: 5000
+  samples: 2048
+  workers: 4
+ckpt:
+  dir: runs/lv3-ja-pretrain-500k/checkpoints   # fixed so that rerunning the same command resumes
+  every: 5000
+  keep_last: 3
+  keep_every: 50000
