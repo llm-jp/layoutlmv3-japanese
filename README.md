@@ -114,7 +114,9 @@ To reload the fine-tuned model, load both `LayoutLMv3ForTokenClassification` and
 ### Relation Extraction on XFUND (Japanese)
 
 This task links each question to its answer. The evaluation uses **gold entity boundaries and types**, so it does
-not measure end-to-end performance with predicted entities.
+not measure end-to-end performance with predicted entities. As in the LayoutXLM reference implementation, each page
+is split into 512-token chunks, and only question–answer pairs within the same chunk are scored. Add
+`--protocol page` to score all pairs of each page instead.
 
 ```bash
 MODEL=llm-jp/layoutlmv3-japanese
@@ -212,24 +214,25 @@ For relation extraction, run `eval_ckpt.sh` again with `TASK=re` as in step 4 ab
 
 ## Results
 
-SER scores are entity-level micro F1, and RE scores are micro F1 over question–answer pairs. Each entry is the mean ±
+SER scores are entity-level micro F1, and RE scores are micro F1 over question–answer pairs within 512-token chunks
+(see [relation extraction](#relation-extraction-on-xfund-japanese)). Each entry is the mean ±
 sample standard deviation over five seeds, with the learning rate selected from {1, 2, 3, 5} × 10⁻⁵ on the
 training split. Values in parentheses are those reported by the original authors.
 
 | Model | FUNSD SER | XFUND-ja SER | XFUND-ja RE |
 |---|---|---|---|
-| **LayoutLMv3-Japanese** (500k steps) | **0.9138** ± 0.0048 | **0.8196** ± 0.0024 | **0.7750** ± 0.0197 |
-| microsoft/layoutlmv3-base | 0.9077 ± 0.0026 (0.9029) | 0.7538 ± 0.0086 | 0.6205 ± 0.0152 |
-| microsoft/layoutlmv2-base-uncased | 0.8108 ± 0.0099 (0.8276) | 0.6286 ± 0.0072 | 0.3657 ± 0.0354 |
-| microsoft/layoutxlm-base | 0.8053 ± 0.0064 (0.794) | 0.7869 ± 0.0050 (0.7921) | 0.6345 ± 0.0131 (0.6963) |
+| **LayoutLMv3-Japanese** (500k steps) | **0.9138** ± 0.0048 | **0.8196** ± 0.0024 | **0.8103** ± 0.0172 |
+| microsoft/layoutlmv3-base | 0.9077 ± 0.0026 (0.9029) | 0.7538 ± 0.0086 | 0.6829 ± 0.0144 |
+| microsoft/layoutlmv2-base-uncased | 0.8108 ± 0.0099 (0.8276) | 0.6286 ± 0.0072 | 0.4277 ± 0.0425 |
+| microsoft/layoutxlm-base | 0.8053 ± 0.0064 (0.794) | 0.7869 ± 0.0050 (0.7921) | 0.6767 ± 0.0149 (0.6963) |
 
 We also compare image tokenizers by pre-training for 100k steps with each one.
 
 | Image tokenizer | Validation MIM accuracy | FUNSD SER | XFUND-ja SER | XFUND-ja RE | Top-100 code share |
 |---|---|---|---|---|---|
-| BEiT v2 (public) | 0.459 | 0.8974 | **0.8201** | 0.6972 | 79.4% |
-| DiT layer 24 | 0.168 | 0.8917 | 0.8170 | 0.7232 | – |
-| DiT layer 16 (ours) | 0.231 | **0.9001** | 0.8102 | **0.7582** | 11.4% |
+| BEiT v2 (public) | 0.459 | 0.8974 | **0.8201** | 0.7744 | 79.4% |
+| DiT layer 24 | 0.168 | 0.8917 | 0.8170 | 0.7656 | – |
+| DiT layer 16 (ours) | 0.231 | **0.9001** | 0.8102 | **0.7958** | 11.4% |
 
 
 ## License

@@ -4,7 +4,12 @@
 A biaffine classifier scores each question–answer pair using the first subword
 of each gold entity and its type embedding. For overlapping windows, select
 the occurrence farthest from a window edge. The default run uses 2,000 steps
-with eight pages per batch. Evaluation uses micro F1 over links across pages.
+with eight examples per batch. Evaluation uses micro F1 over links across examples.
+
+With the default --protocol chunk, as in the LayoutXLM reference implementation, each page is cut into
+consecutive 510-subword chunks that are trained and evaluated as independent examples; a link counts only if
+both of its entities lie in the same chunk. --protocol page uses whole pages and all question-answer pairs
+of a page.
 
 By default, select the learning rate on a 70/30 split of training documents,
 then refit on all training documents and evaluate on the held-out test split.
@@ -13,6 +18,7 @@ Use --lr to skip selection and --save_dir to keep the final models.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import logging
 import random
@@ -95,6 +101,24 @@ def make_page(doc, enc) -> dict:
     return {"name": doc.name, "enc": enc, "pairs": pairs, "gold": gold,
             "labels": np.array([p in gold for p in pairs], np.int64),
             "own": [piece_owner(enc.windows, enc.ent_first[i]) for i in [h for h, _ in pairs] + [t for _, t in pairs]]}
+
+
+def chunk_pages(page: dict, size: int = 510) -> list[dict]:
+    """Split a page into consecutive ``size``-subword chunks. Each chunk keeps the entities that lie inside it
+    (end exclusive, ``start >= c0`` and ``end < c0 + size``) and the candidate and gold pairs of kept entities."""
+    enc, n = page["enc"], len(page["enc"].ids)
+    first = sorted(enc.ent_first.items(), key=lambda kv: kv[1])
+    span = {e: (f, first[i + 1][1] if i + 1 < len(first) else n) for i, (e, f) in enumerate(first)}
+    out = []
+    for c0 in range(0, n, size):
+        keep = {e for e, (a, b) in span.items() if c0 <= a < c0 + size and c0 <= b < c0 + size}
+        pairs = [pr for pr in page["pairs"] if pr[0] in keep and pr[1] in keep]
+        gold = {pr for pr in page["gold"] if pr[0] in keep and pr[1] in keep}
+        ce = dataclasses.replace(enc, windows=[(c0, min(c0 + size, n))])
+        out.append({"name": f"{page['name']}_{c0 // size}", "enc": ce, "pairs": pairs, "gold": gold,
+                    "labels": np.array([p in gold for p in pairs], np.int64),
+                    "own": [piece_owner(ce.windows, enc.ent_first[i]) for i in [h for h, _ in pairs] + [t for _, t in pairs]]})
+    return out
 
 
 def page_batch(pages: list[dict], tok, device):
@@ -202,7 +226,7 @@ def main() -> None:
     ap.add_argument("--lrs", default="1e-5,2e-5,3e-5,5e-5")
     ap.add_argument("--lr", type=float, default=None, help="skip tuning and use this lr for the refit")
     ap.add_argument("--steps", type=int, default=2000)
-    ap.add_argument("--bs", type=int, default=8, help="pages per step")
+    ap.add_argument("--bs", type=int, default=8, help="examples (chunks or pages) per step")
     ap.add_argument("--warmup_ratio", type=float, default=0.1)
     ap.add_argument("--weight_decay", type=float, default=0.01)
     ap.add_argument("--val_frac", type=float, default=0.3)
@@ -211,6 +235,8 @@ def main() -> None:
     ap.add_argument("--seeds", type=int, default=5)
     ap.add_argument("--tune_only", action="store_true", help="stop after the lr grid; the test split is not evaluated")
     ap.add_argument("--log_every", type=int, default=0)
+    ap.add_argument("--protocol", choices=["chunk", "page"], default="chunk", help="chunk: 510-subword chunks as "
+                    "independent examples, as in the LayoutXLM reference implementation (default); page: whole pages")
     ap.add_argument("--max_windows", type=int, default=0, help="windows per forward pass (gradient accumulation to save "
                     "memory); 0 = all pages of a step at once")
     ap.add_argument("--save_dir", type=Path, help="save each final model under this directory, one subdirectory per seed")
@@ -241,6 +267,12 @@ def main() -> None:
     n_val = round(args.val_frac * len(order))
     val_pages = [pages["train"][i] for i in sorted(order[:n_val])]
     sub_pages = [pages["train"][i] for i in sorted(order[n_val:])]
+    if args.protocol == "chunk":  # after the document-level split, so no page is on both sides
+        chunk = lambda ps: [c for p in ps for c in chunk_pages(p)]  # noqa: E731
+        val_pages, sub_pages = chunk(val_pages), chunk(sub_pages)
+        pages = {s: chunk(v) for s, v in pages.items()}
+        stats["chunks"] = {s: page_stats(v) for s, v in pages.items()}
+        logger.info("RE chunks: %s", json.dumps(stats["chunks"]))
     result: dict = {"model_dir": args.model_dir, "dataset": args.dataset, "task": "re", "args": {k: str(v) for k, v in vars(args).items()},
                     "data": stats, "n_tune_train": len(sub_pages), "n_val": len(val_pages)}
 
